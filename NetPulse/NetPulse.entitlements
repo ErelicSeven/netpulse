@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 下发系统级 DoH 配置所需。需付费开发者账号的 Provisioning Profile 才有此权限；
+	     免费账号签名时会被剥离，此时 DNS 下发功能不可用，探测与测绘不受影响。 -->
+	<key>com.apple.developer.networking.networkextension</key>
+	<array>
+		<string>dns-settings</string>
+	</array>
+</dict>
+</plist>

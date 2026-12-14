@@ -1,0 +1,14 @@
+# 本地自动化脚本与凭据，不入库
+tools/
+.gh_token
+.gh_token.*
+
+# Xcode / 构建产物
+build/
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
+.DS_Store
+Payload/
+*.ipa
