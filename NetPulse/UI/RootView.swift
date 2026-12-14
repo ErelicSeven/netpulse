@@ -13,11 +13,14 @@ struct RootView: View {
             CellularView(cellPath: cellPath, cell: cell, scanner: scanner)
                 .tabItem { Label("蜂窝", systemImage: "antenna.radiowaves.left.and.right") }
 
-            ProbeView(scanner: scanner)
-                .tabItem { Label("探测", systemImage: "gauge.with.dots.needle.33percent") }
+            FieldTestView()
+                .tabItem { Label("工程", systemImage: "dial.medium.fill") }
 
             MapperView(mapper: mapper, cell: cell)
                 .tabItem { Label("测绘", systemImage: "mappin.and.ellipse") }
+
+            ProbeView(scanner: scanner)
+                .tabItem { Label("探测", systemImage: "gauge.with.dots.needle.33percent") }
 
             DNSView(dns: dns, applier: applier)
                 .tabItem { Label("解析", systemImage: "network") }

@@ -59,6 +59,14 @@ struct ProbeView: View {
                     }
                     .disabled(scanner.isRunning)
 
+                    if let note = scanner.fallbackNote {
+                        Card(title: "已回退默认路由") {
+                            Text(note)
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.accent)
+                        }
+                    }
+
                     if !scanner.stats.isEmpty {
                         if scanner.scope != .any && !scanner.scopeHonored {
                             Card(title: "链路校验失败") {

@@ -6,10 +6,14 @@ import Observation
 ///
 /// 这是本工具对「流量信号差」最实际的回答：
 /// 同一个房间里，位置差一两米，蜂窝信号可能差一个档。
-/// 做法是带着手机走一圈，逐点记录「位置 + 制式 + 蜂窝专线延迟」，
-/// 最后按质量排序，直接告诉你站哪儿信号最好。
 ///
-/// 记录的是可测指标（制式、延迟、抖动、丢包），不是 dBm——iOS 没有公开的 dBm 接口。
+/// 两种打点方式：
+/// 1. **实测**：位置 + 蜂窝专线上连测若干次，得时延/抖动/丢包
+/// 2. **录入**：从系统「工程模式」读出 RSRP / RSRQ / SINR 手动填入
+///
+/// 为什么要有第二种：iOS 没有公开的信号强度 API，App 读不到 dBm。
+/// 但系统自带的工程模式（拨号 *3001#12345#*）能读，App 负责把它记下来并排序。
+/// 录入了 RSRP 的点位质量分以 RSRP 为主，那才是真实的空口信号。
 @Observable
 @MainActor
 final class SignalMapper {
@@ -21,17 +25,41 @@ final class SignalMapper {
         let lon: Double
         let accuracy: Double
         let rat: String
-        let avgMs: Double
-        let jitterMs: Double
-        let lossRate: Double
         let label: String
 
-        /// 质量分：越低越好
+        // 实测项（录入模式下全为 nil）
+        var avgMs: Double?
+        var jitterMs: Double?
+        var lossRate: Double?
+
+        // 工程模式读数（实测模式下全为 nil）
+        var rsrp: Double?
+        var rsrq: Double?
+        var sinr: Double?
+
+        /// 是否以真实空口信号为准
+        var hasRadio: Bool { rsrp != nil }
+
+        /// 质量分：越低越好。
+        /// 有 RSRP 时以空口信号为主；否则退化为时延综合分。
         var score: Double {
-            avgMs + jitterMs * 2 + lossRate * 1000
+            if let r = rsrp {
+                var s = max(0, (-r - 80) * 4)                  // -80dBm 归零，-140dBm → 240
+                if let q = rsrq { s += max(0, (-q - 3) * 4) }   // RSRQ -3 归零
+                if let n = sinr { s += max(0, (20 - n) * 2) }   // SINR 20dB 归零
+                return s
+            }
+            let a = avgMs ?? 9999
+            return a + (jitterMs ?? 0) * 2 + (lossRate ?? 0) * 1000
         }
 
         var grade: String {
+            if let r = rsrp {
+                if r >= -95 { return "优" }
+                if r >= -105 { return "良" }
+                if r >= -115 { return "差" }
+                return "极差"
+            }
             if score < 80 { return "优" }
             if score < 160 { return "良" }
             if score < 300 { return "差" }
@@ -40,6 +68,20 @@ final class SignalMapper {
 
         var coordText: String {
             String(format: "%.5f, %.5f", lat, lon)
+        }
+
+        /// 一行摘要
+        var summary: String {
+            if let r = rsrp {
+                var parts = ["RSRP \(Int(r))dBm"]
+                if let q = rsrq { parts.append("RSRQ \(Int(q))dB") }
+                if let n = sinr { parts.append("SINR \(Int(n))dB") }
+                return parts.joined(separator: " · ")
+            }
+            if let a = avgMs {
+                return "\(Int(a))ms · 抖动 \(Int(jitterMs ?? 0)) · 丢包 \(Int((lossRate ?? 0) * 100))%"
+            }
+            return "无数据"
         }
     }
 
@@ -73,13 +115,9 @@ final class SignalMapper {
         lm.requestWhenInUseAuthorization()
     }
 
-    /// 在当前位置打一个点：取定位 → 蜂窝专线上连续探测若干次 → 落库
-    func recordSpot(
-        rat: String,
-        label: String,
-        rounds: Int = 5,
-        kind: ProbeKind = .tcp
-    ) async {
+    // MARK: - 方式一：实测
+
+    func recordMeasured(rat: String, label: String, rounds: Int = 5, kind: ProbeKind = .tcp) async {
         guard !isRecording else { return }
         isRecording = true
         lastError = nil
@@ -103,17 +141,13 @@ final class SignalMapper {
             return
         }
 
-        progress = "蜂窝探测中…"
         var samples: [Double] = []
         var failures = 0
         for i in 1...rounds {
             progress = "蜂窝探测中 \(i)/\(rounds)…"
             let s = await LatencyProbe.measure(
-                host: probeTarget.host,
-                port: probeTarget.port,
-                kind: kind,
-                scope: .cellular,
-                timeout: 3
+                host: probeTarget.host, port: probeTarget.port,
+                kind: kind, scope: .cellular, timeout: 3
             )
             switch s.outcome {
             case .success(let ms): samples.append(ms)
@@ -122,7 +156,7 @@ final class SignalMapper {
         }
 
         guard !samples.isEmpty else {
-            lastError = "该位置蜂窝完全不可达（\(failures)/\(rounds) 次失败）"
+            lastError = "该位置蜂窝完全不可达（\(failures)/\(rounds) 次失败）。可改用「录入读数」方式打点。"
             progress = ""
             return
         }
@@ -133,31 +167,59 @@ final class SignalMapper {
             for i in 1..<samples.count { j += abs(samples[i] - samples[i - 1]) }
             j /= Double(samples.count - 1)
         }
-        let loss = Double(failures) / Double(rounds)
 
         spots.append(Spot(
-            at: Date(),
-            lat: loc.coordinate.latitude,
-            lon: loc.coordinate.longitude,
-            accuracy: loc.horizontalAccuracy,
-            rat: rat,
-            avgMs: avg,
-            jitterMs: j,
-            lossRate: loss,
-            label: label.isEmpty ? "点 \(spots.count + 1)" : label
+            at: Date(), lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
+            accuracy: loc.horizontalAccuracy, rat: rat,
+            label: label.isEmpty ? "点 \(spots.count + 1)" : label,
+            avgMs: avg, jitterMs: j, lossRate: Double(failures) / Double(rounds)
         ))
         spots.sort { $0.score < $1.score }
         progress = ""
     }
 
-    func clear() {
-        spots.removeAll()
+    // MARK: - 方式二：录入工程模式读数
+
+    func recordManual(
+        rat: String, label: String,
+        rsrp: Double?, rsrq: Double?, sinr: Double?
+    ) async {
+        guard !isRecording else { return }
+        isRecording = true
+        lastError = nil
+        defer { isRecording = false }
+
+        guard rsrp != nil || rsrq != nil || sinr != nil else {
+            lastError = "至少填一项读数"
+            return
+        }
+        guard canRecord else {
+            lastError = "需要位置权限才能给信号点打位置标签"
+            return
+        }
+
+        progress = "定位中…"
+        guard let loc = await currentLocation() else {
+            lastError = "定位失败，换个开阔位置再试"
+            progress = ""
+            return
+        }
+
+        spots.append(Spot(
+            at: Date(), lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
+            accuracy: loc.horizontalAccuracy, rat: rat,
+            label: label.isEmpty ? "点 \(spots.count + 1)" : label,
+            rsrp: rsrp, rsrq: rsrq, sinr: sinr
+        ))
+        spots.sort { $0.score < $1.score }
+        progress = ""
     }
+
+    func clear() { spots.removeAll() }
 
     var best: Spot? { spots.first }
     var worst: Spot? { spots.last }
 
-    /// 平均水平，用来判断某个点是否值得换过去
     var meanScore: Double? {
         guard !spots.isEmpty else { return nil }
         return spots.map(\.score).reduce(0, +) / Double(spots.count)
@@ -166,13 +228,9 @@ final class SignalMapper {
     private func currentLocation() async -> CLLocation? {
         await withCheckedContinuation { cont in
             let holder = LocationContinuation(cont)
-            delegate.onLocation = { loc in
-                holder.resume(loc)
-            }
+            delegate.onLocation = { loc in holder.resume(loc) }
             lm.requestLocation()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
-                holder.resume(nil)
-            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { holder.resume(nil) }
         }
     }
 }

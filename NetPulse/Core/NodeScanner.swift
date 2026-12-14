@@ -15,6 +15,9 @@ final class NodeScanner {
     private(set) var kind: ProbeKind = .tls
     private(set) var scope: ScanScope = .cellular
 
+    /// 强制链路不可用时自动回退到默认路由时置位，UI 需要如实告知
+    private(set) var fallbackNote: String?
+
     func setKind(_ k: ProbeKind) {
         guard !isRunning else { return }
         kind = k
@@ -32,17 +35,39 @@ final class NodeScanner {
     ) async {
         guard !isRunning else { return }
         isRunning = true
-        progress = 0
+        fallbackNote = nil
 
+        await run(targets: targets, rounds: rounds, maxParallel: maxParallel, scope: scope)
+
+        // 强制指定接口在侧载容器里可能失效：一个样本都没成，就回退默认路由重跑一遍
+        if scope != .any && stats.allSatisfy({ $0.avg == nil }) {
+            let wanted = scope.label
+            await run(targets: targets, rounds: rounds, maxParallel: maxParallel, scope: .any)
+            if stats.contains(where: { $0.avg != nil }) {
+                fallbackNote = "强制「\(wanted)」失败（容器内可能不支持指定接口），已回退默认路由。这轮数据反映的是当前默认链路，不一定是蜂窝。"
+            } else {
+                fallbackNote = "强制「\(wanted)」与默认路由均全部失败。"
+            }
+        }
+
+        lastRun = Date()
+        isRunning = false
+    }
+
+    private func run(
+        targets: [ProbeTarget],
+        rounds: Int,
+        maxParallel: Int,
+        scope sc: ScanScope
+    ) async {
+        progress = 0
         var acc: [String: NodeStat] = [:]
         for t in targets { acc[t.id] = NodeStat(target: t) }
 
         let jobs = targets.flatMap { t in (0..<rounds).map { _ in t } }
         let total = Double(jobs.count)
         var done = 0.0
-
         let k = kind
-        let sc = scope
 
         await withTaskGroup(of: (String, ProbeSample).self) { group in
             var next = 0
@@ -74,8 +99,6 @@ final class NodeScanner {
         }
 
         stats = acc.values.sorted { $0.score < $1.score }
-        lastRun = Date()
-        isRunning = false
     }
 
     var best: NodeStat? {

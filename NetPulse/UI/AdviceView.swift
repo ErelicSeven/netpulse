@@ -41,7 +41,8 @@ struct AdviceView: View {
                             Text("制式：CoreTelephony 公开接口")
                             Text("链路质量：Network 框架 linkQuality（iOS 26+）")
                             Text("时延/抖动/丢包：强制蜂窝接口的实测握手")
-                            Text("信号强度 dBm：iOS 无公开接口，不显示")
+                            Text("信号强度 dBm：iOS 无公开接口，App 读不到")
+                            Text("真实 RSRP / RSRQ / SINR：由系统工程模式读出，在「测绘」页录入")
                         }
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.sub)

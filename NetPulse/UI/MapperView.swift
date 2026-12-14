@@ -6,19 +6,42 @@ struct MapperView: View {
     let cell: CellularMonitor
 
     @State private var label = ""
+    @State private var mode = 0            // 0 = 录入读数（推荐），1 = 实测
+    @State private var rsrpText = ""
+    @State private var rsrqText = ""
+    @State private var sinrText = ""
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
 
-                    Card(title: "当前位置打点") {
+                    Card(title: "打点方式") {
+                        Picker("", selection: $mode) {
+                            Text("录入读数").tag(0)
+                            Text("实测时延").tag(1)
+                        }
+                        .pickerStyle(.segmented)
+
+                        Text(mode == 0
+                             ? "从「工程」页读出 RSRP / RSRQ / SINR 填进来。这是真实的空口信号，最准。"
+                             : "App 在蜂窝专线上连测 5 次，取时延与丢包。间接反映信号，且依赖强制蜂窝是否可用。")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.sub)
+                    }
+
+                    Card(title: mode == 0 ? "录入工程模式读数" : "当前位置实测") {
                         VStack(alignment: .leading, spacing: 12) {
-                            TextField("位置备注（可选，如「阳台」「书房」）", text: $label)
+                            TextField("位置备注（如「阳台」「书房」）", text: $label)
                                 .font(.system(size: 14))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
+                                .padding(.horizontal, 12).padding(.vertical, 10)
                                 .background(Theme.bg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                            if mode == 0 {
+                                ReadingField(title: "RSRP", unit: "dBm", text: $rsrpText, hint: "如 -98")
+                                ReadingField(title: "RSRQ", unit: "dB", text: $rsrqText, hint: "如 -12")
+                                ReadingField(title: "SINR", unit: "dB", text: $sinrText, hint: "如 15")
+                            }
 
                             if !mapper.canRecord {
                                 Button {
@@ -34,18 +57,14 @@ struct MapperView: View {
                             }
 
                             Button {
-                                let l = label
-                                Task {
-                                    await mapper.recordSpot(rat: cell.dataLine?.rat ?? "—", label: l)
-                                    label = ""
-                                }
+                                submit()
                             } label: {
                                 HStack {
                                     if mapper.isRecording {
                                         ProgressView().tint(.white)
                                         Text(mapper.progress.isEmpty ? "处理中" : mapper.progress)
                                     } else {
-                                        Text("在此处打点")
+                                        Text(mode == 0 ? "录入并打点" : "在此处实测")
                                     }
                                 }
                                 .font(.system(size: 15, weight: .medium))
@@ -64,12 +83,6 @@ struct MapperView: View {
                         }
                     }
 
-                    Card(title: "怎么测") {
-                        Text("在同一房间里换几个位置各打一个点，每个点会在蜂窝专线上连测 5 次。打完看下方排序，直接去分数最低的位置。位置差一两米，蜂窝信号可能差一个档。")
-                            .font(.system(size: 13))
-                            .foregroundStyle(Theme.sub)
-                    }
-
                     if !mapper.spots.isEmpty {
                         Card(title: "点位 · 按质量排序") {
                             VStack(spacing: 0) {
@@ -80,28 +93,24 @@ struct MapperView: View {
                             }
                         }
 
-                        if let mean = mapper.meanScore, mapper.spots.count >= 2 {
+                        if mapper.spots.count >= 2,
+                           let best = mapper.best, let worst = mapper.worst,
+                           best.id != worst.id {
                             Card(title: "结论") {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    if let best = mapper.best {
-                                        Text("最好位置：\(best.label)")
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .foregroundStyle(Theme.ink)
-                                        Text("\(best.rat) · \(Int(best.avgMs))ms · 精度 ±\(Int(best.accuracy))m")
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(Theme.sub)
-                                    }
-                                    if let worst = mapper.worst, worst.id != mapper.best?.id {
-                                        Divider().overlay(Theme.line)
-                                        Text("最差位置：\(worst.label)")
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .foregroundStyle(Theme.accent)
-                                        Text("\(worst.rat) · \(Int(worst.avgMs))ms")
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(Theme.sub)
-                                    }
+                                    Text("最好位置：\(best.label)")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(Theme.ink)
+                                    Text("\(best.rat) · \(best.summary)")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(Theme.sub)
                                     Divider().overlay(Theme.line)
-                                    KV(k: "平均质量分", v: "\(Int(mean))")
+                                    Text("最差位置：\(worst.label)")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(Theme.accent)
+                                    Text("\(worst.rat) · \(worst.summary)")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(Theme.sub)
                                 }
                             }
                         }
@@ -120,6 +129,51 @@ struct MapperView: View {
             }
             .background(Theme.bg)
             .navigationTitle("测绘")
+        }
+    }
+
+    private func submit() {
+        let l = label
+        let rat = cell.dataLine?.rat ?? "—"
+        Task {
+            if mode == 0 {
+                await mapper.recordManual(
+                    rat: rat, label: l,
+                    rsrp: Double(rsrpText.trimmingCharacters(in: .whitespaces)),
+                    rsrq: Double(rsrqText.trimmingCharacters(in: .whitespaces)),
+                    sinr: Double(sinrText.trimmingCharacters(in: .whitespaces))
+                )
+                rsrpText = ""; rsrqText = ""; sinrText = ""
+            } else {
+                await mapper.recordMeasured(rat: rat, label: l)
+            }
+            label = ""
+        }
+    }
+}
+
+private struct ReadingField: View {
+    let title: String
+    let unit: String
+    @Binding var text: String
+    let hint: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 50, alignment: .leading)
+            TextField(hint, text: $text)
+                .font(.system(size: 15))
+                .keyboardType(.numbersAndPunctuation)
+                .multilineTextAlignment(.trailing)
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .background(Theme.bg, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            Text(unit)
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.sub)
+                .frame(width: 34, alignment: .leading)
         }
     }
 }
@@ -157,14 +211,14 @@ private struct SpotRow: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 3) {
-                Text("\(Int(spot.avgMs)) ms")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(rank == 1 ? Color(hex: 0x2E9E5B) : Theme.ink)
-                    .monospacedDigit()
-                Text("抖动 \(Int(spot.jitterMs)) · 丢包 \(Int(spot.lossRate * 100))%")
+                Text(spot.hasRadio ? "真实信号" : "实测")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(rank == 1 ? Color(hex: 0x2E9E5B) : Theme.sub)
+                Text(spot.summary)
                     .font(.system(size: 11))
-                    .foregroundStyle(Theme.sub)
+                    .foregroundStyle(Theme.ink)
                     .monospacedDigit()
+                    .multilineTextAlignment(.trailing)
             }
         }
     }

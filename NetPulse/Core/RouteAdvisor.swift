@@ -33,14 +33,27 @@ enum RouteAdvisor {
         }
 
         // MARK: - 2. 蜂窝数据权限
+        //
+        // CTCellularData 在侧载容器（LiveContainer 等）里返回的是宿主 App 的权限状态，
+        // 不代表本应用。而且容器宿主在「设置 › 蜂窝网络」里没有独立开关。
+        // 所以必须用蜂窝路径的实际连通性交叉校验：路径通，就说明权限不是问题。
 
         if cell.restriction == .restricted {
-            out.append(.init(
-                level: .critical,
-                title: "本应用蜂窝数据被禁止",
-                detail: "系统拒绝了本应用的蜂窝流量，所有探测都走不通。",
-                settingsPath: "设置 › 蜂窝网络 › NetPulse"
-            ))
+            if cellPath.isSatisfied {
+                out.append(.init(
+                    level: .info,
+                    title: "蜂窝数据权限读数不可信",
+                    detail: "系统报告本应用蜂窝数据被禁，但蜂窝路径实测是通的。这是侧载容器的读数偏差，不是真实限制，无需处理。",
+                    settingsPath: nil
+                ))
+            } else {
+                out.append(.init(
+                    level: .critical,
+                    title: "蜂窝数据被禁止",
+                    detail: "系统拒绝了蜂窝流量且路径确实不通。在「设置 › 蜂窝网络」里找到承载本应用的宿主 App，打开它的蜂窝数据开关。",
+                    settingsPath: "设置 › 蜂窝网络"
+                ))
+            }
         }
 
         // MARK: - 3. 热降频
@@ -161,6 +174,15 @@ enum RouteAdvisor {
 
         // MARK: - 7. 蜂窝实测
 
+        if let note = scanner.fallbackNote {
+            out.append(.init(
+                level: .warn,
+                title: "探测已回退默认路由",
+                detail: note,
+                settingsPath: nil
+            ))
+        }
+
         let reachable = scanner.stats.filter { $0.avg != nil }
 
         if scanner.scope == .cellular && !scanner.scopeHonored && !scanner.stats.isEmpty {
@@ -258,15 +280,26 @@ enum RouteAdvisor {
 
         // MARK: - 9. 实地测绘
 
-        if spots.count >= 2, let best = spots.first, let worst = spots.last {
-            if worst.score > best.score * 2 {
-                out.append(.init(
-                    level: .good,
-                    title: "信号差异明显，值得挪位置",
-                    detail: "最好「\(best.label)」\(Int(best.avgMs))ms，最差「\(worst.label)」\(Int(worst.avgMs))ms，差 \(Int(worst.avgMs / max(best.avgMs, 1))) 倍。",
-                    settingsPath: "到「测绘」页看具体点位"
-                ))
-            }
+        if spots.count >= 2, let best = spots.first, let worst = spots.last,
+           worst.score > best.score * 2 {
+            out.append(.init(
+                level: .good,
+                title: "信号差异明显，值得挪位置",
+                detail: "最好「\(best.label)」\(best.summary)；最差「\(worst.label)」\(worst.summary)。",
+                settingsPath: "到「测绘」页看具体点位"
+            ))
+        }
+
+        // MARK: - 10. 真实信号读数
+
+        let hasRadio = spots.contains { $0.hasRadio }
+        if !hasRadio {
+            out.append(.init(
+                level: .info,
+                title: "想要真实信号数值，用工程模式",
+                detail: "iOS 不给 App 开放 dBm 接口，但系统自带的工程模式能读 RSRP / RSRQ / SINR。读完到「测绘」页录入，App 会按真实空口信号给位置排序。",
+                settingsPath: "到「工程」页"
+            ))
         }
 
         return out
