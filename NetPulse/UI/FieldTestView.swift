@@ -65,6 +65,35 @@ struct FieldTestView: View {
                         }
                     }
 
+                    Card(title: "同屋不同网") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("「同一间屋里别人手机信号好」多数不是手机差距，是运营商和频段的差距。对比时先看 PLMN：460 00 是移动，460 01 是联通，460 11 是电信。")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.sub)
+                            Divider().overlay(Theme.line)
+                            CarrierRow(name: "中国移动", plmn: "460 00", note: "700MHz + 900MHz，室内穿透最好")
+                            CarrierRow(name: "中国联通", plmn: "460 01", note: "900MHz，室内中等偏好")
+                            CarrierRow(name: "中国电信", plmn: "460 11", note: "仅 850MHz，2100MHz 穿墙差")
+                            CarrierRow(name: "中国广电", plmn: "460 15", note: "700MHz，与移动共建")
+                        }
+                    }
+
+                    Card(title: "频段穿墙能力") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("工程模式里的「频段」是 3GPP 频段号。数字小不等于低频，要看实际频率：700/900MHz 穿墙最好，2100MHz 以上穿墙明显变差。")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Theme.sub)
+                            Divider().overlay(Theme.line)
+                            BandRefRow(band: 28, note: "700MHz · 穿墙极好")
+                            BandRefRow(band: 8,  note: "900MHz · 穿墙极好")
+                            BandRefRow(band: 5,  note: "850MHz · 穿墙良好")
+                            BandRefRow(band: 3,  note: "1800MHz · 穿墙中等")
+                            BandRefRow(band: 1,  note: "2100MHz · 穿墙较差")
+                            BandRefRow(band: 41, note: "2500MHz · 穿墙较差")
+                            BandRefRow(band: 78, note: "3500MHz · 穿墙极差")
+                        }
+                    }
+
                     Card(title: "怎么读 RSRQ 与 SINR") {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("RSRQ 反映信号质量（干扰与负载），SINR 是信噪比。RSRP 高但 SINR 低，说明信号强但干扰大，实际体验照样差。")
@@ -122,6 +151,51 @@ private struct BandRow: View {
                 .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(good ? Color(hex: 0x2E9E5B) : Theme.accent)
                 .monospacedDigit()
+        }
+    }
+}
+
+private struct CarrierRow: View {
+    let name: String
+    let plmn: String
+    let note: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Theme.ink)
+                Text(note)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.sub)
+            }
+            Spacer()
+            Text(plmn)
+                .font(.system(size: 13, weight: .medium, design: .monospaced))
+                .foregroundStyle(Theme.sub)
+        }
+    }
+}
+
+private struct BandRefRow: View {
+    let band: Int
+    let note: String
+
+    private var good: Bool {
+        (CellularInfo.band(band)?.penetration ?? 5) <= 2
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text("Band \(band)")
+                .font(.system(size: 13, weight: .medium, design: .monospaced))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 66, alignment: .leading)
+            Text(note)
+                .font(.system(size: 13))
+                .foregroundStyle(good ? Color(hex: 0x2E9E5B) : Theme.accent)
+            Spacer()
         }
     }
 }

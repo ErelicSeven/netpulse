@@ -16,7 +16,7 @@ struct AdviceView: View {
             dnsBest: dns.best,
             dnsGain: dns.gainMs,
             dohActive: applier.activeURL,
-            spots: mapper.spots
+            mapper: mapper
         )
     }
 

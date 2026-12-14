@@ -27,6 +27,13 @@ final class SignalMapper {
         let rat: String
         let label: String
 
+        /// 运营商（由 PLMN 解析，如「中国电信」）
+        var carrier: String = "—"
+        /// 工程模式里的 PLMN 原文，如 "460 11"
+        var plmn: String = ""
+        /// 工程模式里的频段号，1 / 3 / 5 / 8 / 28 / 41 / 78 …
+        var band: Int?
+
         // 实测项（录入模式下全为 nil）
         var avgMs: Double?
         var jitterMs: Double?
@@ -39,6 +46,10 @@ final class SignalMapper {
 
         /// 是否以真实空口信号为准
         var hasRadio: Bool { rsrp != nil }
+
+        var bandInfo: CellularInfo.BandInfo? {
+            band.flatMap { CellularInfo.band($0) }
+        }
 
         /// 质量分：越低越好。
         /// 有 RSRP 时以空口信号为主；否则退化为时延综合分。
@@ -82,6 +93,18 @@ final class SignalMapper {
                 return "\(Int(a))ms · 抖动 \(Int(jitterMs ?? 0)) · 丢包 \(Int((lossRate ?? 0) * 100))%"
             }
             return "无数据"
+        }
+
+        /// 运营商 + 频段描述
+        var radioLine: String {
+            var s = carrier
+            if let b = band {
+                s += " · \(CellularInfo.bandText(b))"
+                if let bi = bandInfo {
+                    s += "（穿透\(CellularInfo.penetrationText(bi.penetration))）"
+                }
+            }
+            return s
         }
     }
 
@@ -182,6 +205,7 @@ final class SignalMapper {
 
     func recordManual(
         rat: String, label: String,
+        plmn: String, band: Int?,
         rsrp: Double?, rsrq: Double?, sinr: Double?
     ) async {
         guard !isRecording else { return }
@@ -205,12 +229,18 @@ final class SignalMapper {
             return
         }
 
-        spots.append(Spot(
+        var spot = Spot(
             at: Date(), lat: loc.coordinate.latitude, lon: loc.coordinate.longitude,
             accuracy: loc.horizontalAccuracy, rat: rat,
             label: label.isEmpty ? "点 \(spots.count + 1)" : label,
             rsrp: rsrp, rsrq: rsrq, sinr: sinr
-        ))
+        )
+        spot.plmn = plmn
+        spot.band = band
+        spot.carrier = CellularInfo.carrier(plmn: plmn)?.name
+            ?? (plmn.isEmpty ? "—" : "PLMN \(plmn)")
+
+        spots.append(spot)
         spots.sort { $0.score < $1.score }
         progress = ""
     }
@@ -223,6 +253,48 @@ final class SignalMapper {
     var meanScore: Double? {
         guard !spots.isEmpty else { return nil }
         return spots.map(\.score).reduce(0, +) / Double(spots.count)
+    }
+
+    // MARK: - 跨运营商对比
+
+    struct CarrierRow: Identifiable, Sendable {
+        var id: String { carrier }
+        let carrier: String
+        let count: Int
+        let bestRsrp: Double?
+        let bestBand: Int?
+        let bestScore: Double
+    }
+
+    /// 按运营商分组，每组取最好的一个点。
+    /// 「同屋另一台手机信号好」通常是换了运营商，这里把差距量化出来。
+    var carrierRows: [CarrierRow] {
+        var groups: [String: [Spot]] = [:]
+        for s in spots where s.hasRadio {
+            groups[s.carrier, default: []].append(s)
+        }
+        return groups.map { key, list in
+            let best = list.min { $0.score < $1.score }!
+            return CarrierRow(
+                carrier: key,
+                count: list.count,
+                bestRsrp: best.rsrp,
+                bestBand: best.band,
+                bestScore: best.score
+            )
+        }
+        .sorted { $0.bestScore < $1.bestScore }
+    }
+
+    /// 是否存在明显的运营商差距（值得换卡）
+    var carrierGap: (better: CarrierRow, worse: CarrierRow)? {
+        let rows = carrierRows
+        guard rows.count >= 2,
+              let a = rows.first, let b = rows.last,
+              let ra = a.bestRsrp, let rb = b.bestRsrp,
+              rb - ra >= 8
+        else { return nil }
+        return (a, b)
     }
 
     private func currentLocation() async -> CLLocation? {

@@ -14,9 +14,10 @@ enum RouteAdvisor {
         dnsBest: DoHResult?,
         dnsGain: Double?,
         dohActive: String?,
-        spots: [SignalMapper.Spot]
+        mapper: SignalMapper
     ) -> [Recommendation] {
         var out: [Recommendation] = []
+        let spots = mapper.spots
 
         // MARK: - 1. 蜂窝链路是否可用
 
@@ -290,14 +291,53 @@ enum RouteAdvisor {
             ))
         }
 
-        // MARK: - 10. 真实信号读数
+        // MARK: - 10. 运营商差距（同屋不同网）
+
+        if let gap = mapper.carrierGap {
+            let d = Int(gap.worse.bestRsrp! - gap.better.bestRsrp!)
+            out.append(.init(
+                level: .critical,
+                title: "\(gap.better.carrier) 比 \(gap.worse.carrier) 强 \(d)dB",
+                detail: "同环境下 \(gap.better.carrier) 最好 RSRP \(Int(gap.better.bestRsrp!))dBm，"
+                    + "\(gap.worse.carrier) 只有 \(Int(gap.worse.bestRsrp!))dBm。"
+                    + "这已经超出手机硬件差异的范围，更可能是运营商覆盖或频段差别。换数据卡比换手机有用。",
+                settingsPath: "设置 › 蜂窝网络 › 切换数据卡"
+            ))
+        }
+
+        // MARK: - 11. 频段穿透
+
+        if let worstBand = spots.compactMap(\.bandInfo).max(by: { $0.penetration < $1.penetration }),
+           worstBand.penetration >= 4 {
+            out.append(.init(
+                level: .warn,
+                title: "当前频段穿墙差（Band \(worstBand.band) · \(worstBand.freq)）",
+                detail: "\(worstBand.note)。室内边缘区就是这个频段拖后腿。"
+                    + "靠近窗边或换到低频覆盖好的位置，RSRP 会明显改善。",
+                settingsPath: nil
+            ))
+        }
+
+        // MARK: - 12. 运营商室内特性
+
+        if let s = spots.first(where: { $0.hasRadio && !$0.plmn.isEmpty }),
+           let c = CellularInfo.carrier(plmn: s.plmn) {
+            out.append(.init(
+                level: .info,
+                title: "\(c.name) 室内覆盖特性",
+                detail: "\(c.indoorNote)。低频段：\(c.lowBands)。",
+                settingsPath: nil
+            ))
+        }
+
+        // MARK: - 13. 真实信号读数
 
         let hasRadio = spots.contains { $0.hasRadio }
         if !hasRadio {
             out.append(.init(
                 level: .info,
                 title: "想要真实信号数值，用工程模式",
-                detail: "iOS 不给 App 开放 dBm 接口，但系统自带的工程模式能读 RSRP / RSRQ / SINR。读完到「测绘」页录入，App 会按真实空口信号给位置排序。",
+                detail: "iOS 不给 App 开放 dBm 接口，但系统自带的工程模式能读 RSRP / RSRQ / SINR / 频段。读完到「测绘」页录入，App 会按真实空口信号排序，并能对比不同运营商。",
                 settingsPath: "到「工程」页"
             ))
         }

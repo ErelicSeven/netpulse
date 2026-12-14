@@ -104,7 +104,11 @@ final class CellularMonitor {
                 id: key,
                 rat: CellularInfo.describe(raw),
                 ratRaw: raw,
-                carrier: carrier?.carrierName ?? "—",
+                // CTCarrier 在 iOS 16.4+ 只返回 "--"，所以优先用 MCC/MNC 解码运营商
+                carrier: CellularInfo.carrier(
+                    mcc: carrier?.mobileCountryCode ?? "",
+                    mnc: carrier?.mobileNetworkCode ?? ""
+                )?.name ?? (carrier?.carrierName ?? "—"),
                 mcc: carrier?.mobileCountryCode ?? "—",
                 mnc: carrier?.mobileNetworkCode ?? "—",
                 isDataLine: key == dataID
