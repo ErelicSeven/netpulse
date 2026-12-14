@@ -37,7 +37,7 @@ final class CellularMonitor {
     private(set) var services: [Service] = []
     private(set) var dataServiceID: String?
     private(set) var events: [RATEvent] = []
-    private(set) var restriction: CTCellularDataRestrictedState = .unknown
+    private(set) var restriction: CTCellularDataRestrictedState = .restrictedStateUnknown
     private(set) var thermal: ProcessInfo.ThermalState = .nominal
     private(set) var lastUpdated = Date()
 
@@ -152,10 +152,10 @@ final class CellularMonitor {
 
     var restrictionText: String {
         switch restriction {
-        case .notRestricted: return "未受限"
-        case .restricted:    return "已禁止"
-        case .unknown:       return "未知"
-        @unknown default:    return "未知"
+        case .notRestricted:        return "未受限"
+        case .restricted:           return "已禁止"
+        case .restrictedStateUnknown: return "未知"
+        @unknown default:           return "未知"
         }
     }
 
