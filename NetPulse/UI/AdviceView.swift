@@ -92,11 +92,11 @@ private struct AdviceCard: View {
                 .background(Theme.bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
 
-            if rec.isDoHAction, let best = dns.best, let url = best.resolver.dohURL {
+            if rec.isDoHAction, let best = dns.best {
                 Button {
                     Task {
                         applying = true
-                        _ = await applier.applyDoH(url: url)
+                        _ = await applier.applyDoH(url: best.resolver.dohURL)
                         applying = false
                     }
                 } label: {

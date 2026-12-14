@@ -37,7 +37,7 @@ final class CellularMonitor {
     private(set) var services: [Service] = []
     private(set) var dataServiceID: String?
     private(set) var events: [RATEvent] = []
-    private(set) var restriction: CTCellularDataRestrictionState = .unknown
+    private(set) var restriction: CTCellularDataRestrictedState = .unknown
     private(set) var thermal: ProcessInfo.ThermalState = .nominal
     private(set) var lastUpdated = Date()
 
@@ -56,7 +56,7 @@ final class CellularMonitor {
         cellData.cellularDataRestrictionDidUpdateNotifier = { [weak self] state in
             Task { @MainActor in self?.restriction = state }
         }
-        restriction = cellData.restrictionState
+        restriction = cellData.restrictedState
 
         thermal = ProcessInfo.processInfo.thermalState
         thermalObserver = NotificationCenter.default.addObserver(
